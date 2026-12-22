@@ -786,30 +786,19 @@ def sync_or_update_employee_from_telegram(tg_user: dict, phone: str = None, posi
                 emp.update(update_fields)
             return emp
         else:
-            # New employee from Telegram group
-            new_emp = {
-                "name": full_name,
-                "position": position or "បុគ្គលិក",
-                "phone": phone or "",
-                "phone2": "",
-                "telegram_user_id": tg_id,
-                "telegram_username": username,
-                "branch": branch or "ក្រុមហ៊ុនបូមលូ កំពង់ចាម",
-                "created_at": now_str,
-                "source": "telegram_auto_sync"
-            }
-            res = employees_collection.insert_one(new_emp)
-            new_emp["_id"] = res.inserted_id
-            return new_emp
+            # Disabled per admin request: do NOT auto-create new employee records from Telegram.
+            # This prevents duplicate names with existing employees managed by admin.
+            return None
     except Exception as e:
         print("sync_or_update_employee_from_telegram error:", e)
         return None
 
 def sync_group_members_from_telegram() -> dict:
     """
-    Fetches group administrators and recent active members from Telegram API,
-    and syncs them into employees_collection.
+    Disabled per admin request to prevent duplicate employee names.
+    Employees should be managed manually from the Admin Dashboard.
     """
+    return {"success": False, "message": "មុខងារ Sync ពី Telegram ត្រូវបានបិទ ដើម្បីការពារការជាន់ឈ្មោះបុគ្គលិក! សូមបញ្ចូលឈ្មោះបុគ្គលិកដោយផ្ទាល់លើ Dashboard។"}
     try:
         s = settings_collection.find_one({"_id": "app_settings"})
         token = (s.get("telegram_bot_token", "").strip() if s else "") or os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -6592,10 +6581,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 shadow-sm transition"
             title="បញ្ចូលលេខទូរស័ព្ទបុគ្គលិកទាំងអស់ក្នុងពេលតែមួយ">
             <span class="material-symbols-outlined text-base">call</span> 📞 បញ្ចូលលេខទូរស័ព្ទ
-          </button>
-          <button id="btn-sync-tg-emp" onclick="syncEmployeesFromTelegram()"
-            class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 shadow-sm transition">
-            <span class="material-symbols-outlined text-base">sync</span> 🔄 Sync ពី Telegram
           </button>
           <button onclick="openModal('bulk-emp-modal')"
             class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 shadow-sm transition">
