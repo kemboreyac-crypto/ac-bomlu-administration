@@ -2386,14 +2386,14 @@ async def get_employee_history(emp_id: str):
     repaid_loan_amount = 0
     for ln in loans:
         try:
-            amt = int(float(ln.get("amount", 0) or 0))
+            amt = int(float(ln.get("amount_khr") if ln.get("amount_khr") is not None else (ln.get("amount", 0) or 0)))
         except (ValueError, TypeError):
             amt = 0
         total_loan_amount += amt
         if ln.get("status") == "approved":
             approved_loan_amount += amt
             try:
-                repaid_loan_amount += int(float(ln.get("repaid_amount", 0) or 0))
+                repaid_loan_amount += int(float(ln.get("repaid_amount_khr") if ln.get("repaid_amount_khr") is not None else (ln.get("repaid_amount", 0) or 0)))
             except (ValueError, TypeError):
                 pass
 
@@ -8494,194 +8494,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       <div id="exp-step-1" class="space-y-4">
         <div>
           <label class="block text-xs font-semibold text-gray-700 mb-1">កាលបរិច្ឆេទ *</label>
-          <input id="exp-form-date" type="text" placeholder="dd-mm-yyyy" required class="w-full border border-slate-200 rounded-xl px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-rose-400" />
-          <input id="exp-form-time" type="hidden" value="" />
-        </div>
-
-        <div class="grid grid-cols-3 gap-2.5 sm:gap-4">
-          <div class="col-span-2">
-            <label class="block text-xs font-semibold text-gray-700 mb-1">ចំនួនទឹកប្រាក់ * (លេខខ្មែរ/ឡាតាំង)</label>
-            <input id="exp-form-amount" type="text" inputmode="numeric" required placeholder="ឧ. 1,000,000 ឬ ១,០០០,០០០"
-              oninput="formatAmountInput(this)"
-              class="w-full border border-slate-200 rounded-xl px-3 py-2 sm:px-3.5 sm:py-2.5 text-sm sm:text-base font-bold text-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-400 font-mono tracking-wide" />
-          </div>
-          <div class="col-span-1">
-            <label class="block text-xs font-semibold text-gray-700 mb-1">រូបិយប័ណ្ណ</label>
-            <select id="exp-form-currency" class="w-full border border-slate-200 rounded-xl px-2.5 py-2 sm:px-3.5 sm:py-2.5 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-rose-400">
-              <option value="KHR">៛ (រៀល)</option>
-              <option value="USD">$ (ដុល្លារ)</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="flex gap-2.5 sm:gap-3 pt-4 border-t border-slate-100 flex-shrink-0 bg-white">
-          <button type="button" onclick="closeModal('expense-modal')" class="btn-secondary flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition">បោះបង់</button>
-          <button type="button" onclick="nextExpenseStep()" class="flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white shadow transition active:scale-95 flex items-center justify-center gap-1.5">
-            <span>បន្តទៅមុខទៀត</span>
-            <span class="material-symbols-outlined text-base">arrow_forward</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- STEP 2: ផ្នែកទី ២ (ព័ត៌មានលម្អិត & សាខា) -->
-      <div id="exp-step-2" class="space-y-3 sm:space-y-4 hidden">
-        <div>
-          <label class="block text-xs font-semibold text-gray-700 mb-1">សាខាក្រុមហ៊ុន</label>
-          <select id="exp-form-branch" class="w-full border border-slate-200 rounded-xl px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-rose-400 bg-white">
-            <option value="ក្រុមហ៊ុនបូមលូ កំពង់ចាម">ក្រុមហ៊ុនបូមលូ កំពង់ចាម</option>
-            <option value="ក្រុមហ៊ុនបូមលូ ត្បូងឃ្មុំ">ក្រុមហ៊ុនបូមលូ ត្បូងឃ្មុំ</option>
-          </select>
-          <input id="exp-form-ref" type="hidden" value="" />
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-4">
-          <div>
-            <div class="flex items-center justify-between gap-1 mb-1.5 flex-wrap">
-              <label class="text-xs font-semibold text-gray-700 whitespace-nowrap">កាតាឡុក / ប្រភេទចំណាយ *</label>
-              <button type="button" onclick="openCatalogModal('expense')" class="text-[11px] font-semibold text-blue-600 hover:text-blue-700 hover:underline flex items-center gap-0.5 whitespace-nowrap">
-                <span class="material-symbols-outlined text-xs">add</span> បង្កើតកាតាឡុកថ្មី
-              </button>
-            </div>
-            <select id="exp-form-category" required class="w-full border border-slate-200 rounded-xl px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-rose-400">
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-gray-700 mb-1">មធ្យោបាយទូទាត់</label>
-            <select id="exp-form-method" class="w-full border border-slate-200 rounded-xl px-3 py-2 sm:px-3.5 sm:py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-rose-400">
-              <option value="សាច់ប្រាក់សុទ្ធ" selected>💵 សាច់ប្រាក់សុទ្ធ</option>
-              <option value="បាញ់តាមធនាគារ">📱 បាញ់តាមធនាគារ</option>
-            </select>
-          </div>
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-gray-700 mb-1">ការពិពណ៌នា / ចំណាំ</label>
-          <textarea id="exp-form-desc" rows="3" placeholder="ព័ត៌មានបន្ថែមអំពីការចំណាយនេះ..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-rose-400"></textarea>
-        </div>
-
-        <div class="flex gap-2.5 sm:gap-3 pt-3 border-t border-slate-100 flex-shrink-0 bg-white">
-          <button type="button" onclick="prevExpenseStep()" class="btn-secondary flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5">
-            <span class="material-symbols-outlined text-base">arrow_back</span>
-            <span>ថយក្រោយ</span>
-          </button>
-          <button type="submit" id="btn-save-expense" class="flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-rose-600 hover:bg-rose-700 text-white shadow transition active:scale-95 flex items-center justify-center gap-1.5">
-            <span class="material-symbols-outlined text-base">check_circle</span>
-            <span>រក្សាទុកចំណាយ</span>
-          </button>
-        </div>
-      </div>
-    </form>
-  </div>
-</div>
-
-<!-- Catalog Modal -->
-<div id="catalog-modal" class="fixed inset-0 bg-black/40 modal-overlay z-50 hidden flex items-center justify-center p-4">
-  <div class="modal-box bg-white rounded-2xl shadow-2xl w-full max-w-md">
-    <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-      <h3 class="font-bold text-gray-800 flex items-center gap-2" id="catalog-modal-title">
-        <span class="material-symbols-outlined text-amber-500 text-xl">category</span> បង្កើតកាតាឡុកថ្មី
-      </h3>
-      <button onclick="closeModal('catalog-modal')" class="text-gray-400 hover:text-gray-600">
-        <span class="material-symbols-outlined">close</span>
-      </button>
-    </div>
-    <form onsubmit="submitCatalog(event)" class="p-6 space-y-4">
-      <input type="hidden" id="cat-form-id" value="" />
-      <div>
-        <label class="block text-xs font-semibold text-gray-700 mb-1">ឈ្មោះកាតាឡុក *</label>
-        <input id="cat-form-name" type="text" required placeholder="ឧ. ថ្លៃទឹកភ្លើង, លក់ទំនិញ..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
-      </div>
-
-      <div class="grid grid-cols-2 gap-4">
-        <div>
-          <label class="block text-xs font-semibold text-gray-700 mb-1">ប្រភេទ</label>
-          <select id="cat-form-type" class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
-            <option value="income">🟢 ចំណូល</option>
-            <option value="expense">🔴 ចំណាយ</option>
-            <option value="both">⚪ ទាំងពីរ</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-gray-700 mb-1">ពណ៌ Theme</label>
-          <select id="cat-form-color" class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
-            <option value="emerald">Emerald (បៃតង)</option>
-            <option value="rose">Rose (ក្រហម)</option>
-            <option value="blue">Blue (ខៀវ)</option>
-            <option value="amber">Amber (លឿងទុំ)</option>
-            <option value="purple">Purple (ស្វាយ)</option>
-            <option value="indigo">Indigo (ទឹកប៊ិច)</option>
-            <option value="teal">Teal (ខៀវស្រាល)</option>
-            <option value="cyan">Cyan (ផ្ទៃមេឃ)</option>
-            <option value="slate">Slate (ប្រផេះ)</option>
-          </select>
-        </div>
-      </div>
-
-      <div>
-        <label class="block text-xs font-semibold text-gray-700 mb-1">រូបតំណាង Icon</label>
-        <select id="cat-form-icon" class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
-          <option value="category">category (កាតាឡុក)</option>
-          <option value="storefront">storefront (ហាងទំនិញ)</option>
-          <option value="shopping_cart">shopping_cart (រទេះទិញទំនិញ)</option>
-          <option value="payments">payments (លុយកាក់)</option>
-          <option value="home_work">home_work (ទីតាំង/ផ្ទះ)</option>
-          <option value="bolt">bolt (អគ្គិសនី/ទឹក)</option>
-          <option value="local_shipping">local_shipping (ដឹកជញ្ជូន)</option>
-          <option value="campaign">campaign (ផ្សព្វផ្សាយ)</option>
-          <option value="badge">badge (បុគ្គលិក)</option>
-          <option value="build">build (ជួសជុល)</option>
-          <option value="receipt_long">receipt_long (វិក្កយបត្រ)</option>
-          <option value="handshake">handshake (ដៃគូ/សេវាកម្ម)</option>
-          <option value="percent">percent (ភាគរយ/កម្រៃ)</option>
-          <option value="savings">savings (សន្សំ/ចំណូល)</option>
-        </select>
-      </div>
-
-      <div>
-        <label class="block text-xs font-semibold text-gray-700 mb-1">ការពិពណ៌នា</label>
-        <textarea id="cat-form-desc" rows="2" placeholder="ព័ត៌មានលម្អិត..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"></textarea>
-      </div>
-
-      <div class="flex gap-3 pt-3">
-        <button type="button" onclick="closeModal('catalog-modal')" class="btn-secondary flex-1 py-2.5 rounded-xl text-sm font-medium transition">បោះបង់</button>
-        <button type="submit" id="btn-save-catalog" class="btn-primary flex-1 py-2.5 rounded-xl text-sm font-semibold transition">រក្សាទុក</button>
-      </div>
-    </form>
-  </div>
-</div>
-
-<!-- Edit Transaction Modal -->
-<div id="edit-tx-modal" class="fixed inset-0 bg-black/40 modal-overlay z-50 hidden flex items-center justify-center p-4">
-  <div class="modal-box bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
-    <div class="flex items-center justify-between px-6 py-4 border-b border-slate-100 sticky top-0 bg-white z-10">
-      <h3 class="font-bold text-gray-800 flex items-center gap-2">
-        <span class="material-symbols-outlined text-blue-600 text-xl">edit_note</span> កែប្រែប្រតិបត្តិការ
-      </h3>
-      <button onclick="closeModal('edit-tx-modal')" class="text-gray-400 hover:text-gray-600">
-        <span class="material-symbols-outlined">close</span>
-      </button>
-    </div>
-    <form onsubmit="submitEditTransaction(event)" class="p-6 space-y-4">
-      <input type="hidden" id="edit-tx-id" value="" />
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label class="block text-xs font-semibold text-gray-700 mb-1">ប្រភេទប្រតិបត្តិការ</label>
-          <select id="edit-tx-type" onchange="updateEditCategoriesDropdown()" class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-400">
-            <option value="income">🟢 ចំណូល</option>
-            <option value="expense">🔴 ចំណាយ</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-gray-700 mb-1">កាតាឡុក / ប្រភេទ</label>
-          <select id="edit-tx-category" onchange="handleEditCategoryChange()" required class="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
-          </select>
-        </div>
-      </div>
-
-      <!-- Service Location, Trips & Real Price Builder (Like Step 2 of Income Modal) -->
-      <div id="edit-service-location-section" class="p-3 sm:p-3.5 bg-gradient-to-r from-blue-50/90 to-indigo-50/90 rounded-2xl border border-blue-100 space-y-2">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <label class="text-xs font-bold text-blue-900 flex items-center gap-1.5 whitespace-nowrap">
             <span class="material-symbols-outlined text-blue-600 text-base">near_me</span>
             <span>ជ្រើសរើសទីតាំង, ចំនួនជើង & តម្លៃជាក់ស្ដែង</span>
           </label>
@@ -10149,7 +9961,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           : '<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-100 text-amber-700 font-medium">រង់ចាំ</span>';
         return `<div class="border border-slate-100 rounded-xl p-3 flex items-center justify-between gap-2 bg-slate-50/50">
           <div class="min-w-0">
-            <p class="font-medium text-gray-800">${Number(ln.amount || 0).toLocaleString()} ៛ — ${ln.purpose || 'គ្មានបញ្ជាក់'}</p>
+            <p class="font-medium text-gray-800">${Number(ln.amount_khr ?? ln.amount ?? 0).toLocaleString()} ៛ — ${ln.purpose || 'គ្មានបញ្ជាក់'}</p>
             <p class="text-[11px] text-gray-400">${ln.date || ''}</p>
           </div>
           ${stBadge}
