@@ -1743,6 +1743,11 @@ def check_and_send_scheduled_morning_briefing(force: bool = False) -> bool:
         now_cam = datetime.now(cambodia_tz)
         today_str = now_cam.strftime("%Y-%m-%d")
 
+        # Automatic daily morning briefing is disabled per admin request.
+        # Only the weekly weekend compensation report is sent automatically to Telegram.
+        if not force:
+            return False
+
         # 1. Day-of-week rule: Monday to Friday ONLY (weekday 0 to 4)!
         # Saturday (5) & Sunday (6) are compensation days, not regular work days.
         if not force and now_cam.weekday() in (5, 6):
