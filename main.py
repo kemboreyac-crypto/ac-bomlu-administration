@@ -135,6 +135,14 @@ class Employee(BaseModel):
     telegram_user_id: Optional[str] = ""
     telegram_username: Optional[str] = ""
     branch: Optional[str] = "ក្រុមហ៊ុនបូមលូ កំពង់ចាម"
+    gender: Optional[str] = ""
+    dob: Optional[str] = ""
+    id_number: Optional[str] = ""
+    address: Optional[str] = ""
+    start_date: Optional[str] = ""
+    status: Optional[str] = "កំពុងធ្វើការ"
+    base_salary: Optional[str] = ""
+    note: Optional[str] = ""
 
 class LeaveCompensationRequest(BaseModel):
     leave_id: Optional[str] = None
@@ -2320,7 +2328,11 @@ async def delete_employee(emp_id: str):
 
 @app.put("/api/employee/{emp_id}")
 async def update_employee(emp_id: str, payload: dict):
-    update_data = {k: v for k, v in payload.items() if k in ["name", "position", "phone", "phone2", "telegram_user_id", "telegram_username", "branch"]}
+    allowed_fields = [
+        "name", "position", "phone", "phone2", "telegram_user_id", "telegram_username", "branch",
+        "gender", "dob", "id_number", "address", "start_date", "status", "base_salary", "note"
+    ]
+    update_data = {k: v for k, v in payload.items() if k in allowed_fields}
     if update_data:
         old_emp = employees_collection.find_one({"_id": ObjectId(emp_id)})
         old_name = old_emp.get("name") if old_emp else None
@@ -2330,6 +2342,80 @@ async def update_employee(emp_id: str, payload: dict):
             leaves_collection.update_many({"employee_name": old_name}, {"$set": {"employee_name": new_name}})
             loans_collection.update_many({"employee_name": old_name}, {"$set": {"employee_name": new_name}})
     return {"message": "Updated"}
+
+@app.get("/api/employee/{emp_id}/history")
+async def get_employee_history(emp_id: str):
+    try:
+        emp = employees_collection.find_one({"_id": ObjectId(emp_id)})
+    except Exception:
+        raise HTTPException(status_code=400, detail="ID បុគ្គលិកមិនត្រឹមត្រូវ")
+    if not emp:
+        raise HTTPException(status_code=404, detail="រកមិនឃើញបុគ្គលិកនេះទេ")
+
+    ename = (emp.get("name") or "").strip()
+    tg_id = str(emp.get("telegram_user_id") or "").strip()
+
+    or_clauses = []
+    if ename:
+        or_clauses.append({"employee_name": ename})
+    if tg_id:
+        or_clauses.append({"telegram_user_id": tg_id})
+    q = {"$or": or_clauses} if or_clauses else {"_id": None}
+
+    leaves = list(leaves_collection.find(q).sort("_id", -1).limit(200))
+    loans = list(loans_collection.find(q).sort("_id", -1).limit(200))
+
+    total_leave_days = 0.0
+    approved_leave_days = 0.0
+    compensated_days = 0.0
+    for lv in leaves:
+        try:
+            d = float(lv.get("days", 0) or 0)
+        except (ValueError, TypeError):
+            d = 0.0
+        total_leave_days += d
+        if lv.get("status") == "approved":
+            approved_leave_days += d
+            try:
+                compensated_days += float(lv.get("compensated_days", 0) or 0)
+            except (ValueError, TypeError):
+                pass
+
+    total_loan_amount = 0
+    approved_loan_amount = 0
+    repaid_loan_amount = 0
+    for ln in loans:
+        try:
+            amt = int(float(ln.get("amount", 0) or 0))
+        except (ValueError, TypeError):
+            amt = 0
+        total_loan_amount += amt
+        if ln.get("status") == "approved":
+            approved_loan_amount += amt
+            try:
+                repaid_loan_amount += int(float(ln.get("repaid_amount", 0) or 0))
+            except (ValueError, TypeError):
+                pass
+
+    return {
+        "employee": fix_id(emp),
+        "leave_summary": {
+            "count": len(leaves),
+            "total_days": round(total_leave_days, 2),
+            "approved_days": round(approved_leave_days, 2),
+            "compensated_days": round(compensated_days, 2),
+            "remaining_days": round(max(0.0, approved_leave_days - compensated_days), 2),
+        },
+        "loan_summary": {
+            "count": len(loans),
+            "total_amount": total_loan_amount,
+            "approved_amount": approved_loan_amount,
+            "repaid_amount": repaid_loan_amount,
+            "remaining_amount": max(0, approved_loan_amount - repaid_loan_amount),
+        },
+        "leaves": [fix_id(x) for x in leaves],
+        "loans": [fix_id(x) for x in loans],
+    }
 
 @app.post("/api/employees/sync-telegram")
 async def api_sync_telegram_employees():
@@ -7813,6 +7899,153 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
 </div>
 
+<!-- Employee Profile & History Modal -->
+<div id="emp-profile-modal" class="fixed inset-0 bg-black/40 modal-overlay z-50 hidden flex items-center justify-center p-3 sm:p-4">
+  <div class="modal-box bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+    <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 bg-gradient-to-r from-blue-600 to-indigo-600 text-white">
+      <div class="flex items-center gap-3 min-w-0">
+        <div id="ep-avatar" class="w-11 h-11 rounded-full bg-white/20 flex items-center justify-center text-lg font-bold shrink-0">U</div>
+        <div class="min-w-0">
+          <h3 id="ep-title" class="font-bold text-base truncate">ប្រវត្តិបុគ្គលិក</h3>
+          <p id="ep-subtitle" class="text-xs text-blue-100 truncate">—</p>
+        </div>
+      </div>
+      <button onclick="closeModal('emp-profile-modal')" class="text-white/80 hover:text-white shrink-0">
+        <span class="material-symbols-outlined">close</span>
+      </button>
+    </div>
+
+    <div class="flex border-b border-slate-100 bg-slate-50 px-3 pt-2 gap-1 overflow-x-auto">
+      <button type="button" id="ep-tab-btn-info" onclick="switchEmpProfileTab('info')"
+        class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-blue-600 text-blue-600 bg-white whitespace-nowrap">
+        👤 ព័ត៌មានផ្ទាល់ខ្លួន
+      </button>
+      <button type="button" id="ep-tab-btn-leaves" onclick="switchEmpProfileTab('leaves')"
+        class="px-4 py-2 text-xs sm:text-sm font-medium rounded-t-xl border-b-2 border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap">
+        📝 ប្រវត្តិច្បាប់ (<span id="ep-leave-count">0</span>)
+      </button>
+      <button type="button" id="ep-tab-btn-loans" onclick="switchEmpProfileTab('loans')"
+        class="px-4 py-2 text-xs sm:text-sm font-medium rounded-t-xl border-b-2 border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap">
+        💰 ប្រវត្តិកម្ចី (<span id="ep-loan-count">0</span>)
+      </button>
+    </div>
+
+    <div class="p-5 overflow-y-auto flex-1">
+      <!-- Tab 1: Profile Info -->
+      <form id="ep-tab-info" onsubmit="saveEmployeeProfile(event)" class="space-y-4">
+        <input type="hidden" id="ep-id" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">ឈ្មោះពេញ *</label>
+            <input id="ep-name" type="text" required class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">ភេទ</label>
+            <select id="ep-gender" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-400">
+              <option value="">— មិនបញ្ជាក់ —</option>
+              <option value="ប្រុស">ប្រុស</option>
+              <option value="ស្រី">ស្រី</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">ថ្ងៃខែឆ្នាំកំណើត</label>
+            <input id="ep-dob" type="date" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">លេខអត្តសញ្ញាណប័ណ្ណ</label>
+            <input id="ep-id-number" type="text" placeholder="012345678..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">មុខដំណែង</label>
+            <input id="ep-position" type="text" placeholder="អ្នកបើកឡាន..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">សាខា</label>
+            <select id="ep-branch" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-400">
+              <option value="ក្រុមហ៊ុនបូមលូ កំពង់ចាម">ក្រុមហ៊ុនបូមលូ កំពង់ចាម</option>
+              <option value="ក្រុមហ៊ុនបូមលូ ត្បូងឃ្មុំ">ក្រុមហ៊ុនបូមលូ ត្បូងឃ្មុំ</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">លេខទូរស័ព្ទ ១</label>
+            <input id="ep-phone" type="tel" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">លេខទូរស័ព្ទ ២</label>
+            <input id="ep-phone2" type="tel" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">ថ្ងៃចូលធ្វើការ</label>
+            <input id="ep-start-date" type="date" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">ស្ថានភាព</label>
+            <select id="ep-status" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-400">
+              <option value="កំពុងធ្វើការ">🟢 កំពុងធ្វើការ</option>
+              <option value="ឈប់សម្រាក">🟡 ឈប់សម្រាក</option>
+              <option value="លាឈប់">🔴 លាឈប់</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">ប្រាក់ខែគោល (សម្ងាត់)</label>
+            <input id="ep-salary" type="text" placeholder="ឧ. 250$ ឬ 1,000,000៛" class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">អាសយដ្ឋានបច្ចុប្បន្ន</label>
+            <input id="ep-address" type="text" placeholder="ភូមិ ឃុំ ស្រុក ខេត្ត..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-gray-600 mb-1">កំណត់ចំណាំ</label>
+          <textarea id="ep-note" rows="2" placeholder="កំណត់ចំណាំផ្សេងៗ..." class="w-full border border-slate-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"></textarea>
+        </div>
+        <div class="flex gap-3 pt-2">
+          <button type="button" onclick="closeModal('emp-profile-modal')" class="btn-secondary flex-1 py-2.5 rounded-xl text-sm font-medium transition">បិទ</button>
+          <button type="submit" class="btn-primary flex-1 py-2.5 rounded-xl text-sm font-medium transition">💾 រក្សាទុកប្រវត្តិ</button>
+        </div>
+      </form>
+
+      <!-- Tab 2: Leave History -->
+      <div id="ep-tab-leaves" class="hidden space-y-4">
+        <div class="grid grid-cols-3 gap-3 text-center">
+          <div class="bg-blue-50 border border-blue-100 rounded-xl p-3">
+            <p class="text-[11px] text-blue-600">អនុញ្ញាតសរុប</p>
+            <p id="ep-lv-approved" class="text-lg font-bold text-blue-800">0 ថ្ងៃ</p>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-100 rounded-xl p-3">
+            <p class="text-[11px] text-emerald-600">បានសងរួច</p>
+            <p id="ep-lv-comp" class="text-lg font-bold text-emerald-800">0 ថ្ងៃ</p>
+          </div>
+          <div class="bg-amber-50 border border-amber-100 rounded-xl p-3">
+            <p class="text-[11px] text-amber-600">នៅសល់ត្រូវសង</p>
+            <p id="ep-lv-rem" class="text-lg font-bold text-amber-800">0 ថ្ងៃ</p>
+          </div>
+        </div>
+        <div id="ep-leaves-list" class="space-y-2 text-sm"></div>
+      </div>
+
+      <!-- Tab 3: Loan History -->
+      <div id="ep-tab-loans" class="hidden space-y-4">
+        <div class="grid grid-cols-3 gap-3 text-center">
+          <div class="bg-blue-50 border border-blue-100 rounded-xl p-3">
+            <p class="text-[11px] text-blue-600">កម្ចីអនុញ្ញាត</p>
+            <p id="ep-ln-approved" class="text-base sm:text-lg font-bold text-blue-800">0 ៛</p>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-100 rounded-xl p-3">
+            <p class="text-[11px] text-emerald-600">បានសងរួច</p>
+            <p id="ep-ln-repaid" class="text-base sm:text-lg font-bold text-emerald-800">0 ៛</p>
+          </div>
+          <div class="bg-red-50 border border-red-100 rounded-xl p-3">
+            <p class="text-[11px] text-red-600">នៅសល់ជំពាក់</p>
+            <p id="ep-ln-rem" class="text-base sm:text-lg font-bold text-red-700">0 ៛</p>
+          </div>
+        </div>
+        <div id="ep-loans-list" class="space-y-2 text-sm"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Bulk Employee Modal -->
 <div id="bulk-emp-modal" class="fixed inset-0 bg-black/40 modal-overlay z-50 hidden flex items-center justify-center p-4">
   <div class="modal-box bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
@@ -9748,7 +9981,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       systemEmployeesList = cachedEmployees;
       const grid = document.getElementById('employees-grid');
       if (!cachedEmployees.length) {
-        grid.innerHTML = '<div class="col-span-full text-center py-10 text-gray-400">គ្មានបុគ្គលិក — ចុច "Sync ពី Telegram" ឬ "បន្ថែម" ដើម្បីចាប់ផ្តើម</div>'; return;
+        grid.innerHTML = '<div class="col-span-full text-center py-10 text-gray-400">គ្មានបុគ្គលិក — ចុច "បញ្ចូលច្រើន" ឬ "+ បន្ថែម" ដើម្បីចាប់ផ្តើម</div>'; return;
       }
       grid.innerHTML = cachedEmployees.map((emp, i) => {
         const color = avatarColors[i % avatarColors.length];
@@ -9782,7 +10015,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             ${phoneHtml}
             ${emp.phone2 ? `<p class="text-xs text-gray-400 flex items-center justify-center gap-1 mt-0.5"><span class="material-symbols-outlined text-sm">call</span>${emp.phone2}</p>` : ''}
           </div>
-          <div class="flex items-center gap-3 mt-2 pt-2 border-t border-slate-100 w-full justify-center">
+          <div class="flex items-center gap-2.5 mt-2 pt-2 border-t border-slate-100 w-full justify-center">
+            <button onclick="openEmployeeProfile('${emp._id}')"
+              class="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5 font-medium transition" title="មើល & កែប្រែប្រវត្តិបុគ្គលិក">
+              <span class="material-symbols-outlined text-sm">visibility</span> ប្រវត្តិ
+            </button>
+            <span class="text-gray-200">|</span>
             <button onclick="editEmployee('${emp._id}')"
               class="text-xs text-blue-500 hover:text-blue-700 flex items-center gap-0.5 transition" title="កែប្រែឈ្មោះ / លេខទូរស័ព្ទ / សាខា">
               <span class="material-symbols-outlined text-sm">edit</span> កែប្រែ
@@ -9824,6 +10062,138 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         btn.innerHTML = oldHtml;
         btn.disabled = false;
       }
+    }
+  }
+
+  function switchEmpProfileTab(tab) {
+    ['info', 'leaves', 'loans'].forEach(t => {
+      const panel = document.getElementById('ep-tab-' + t);
+      const btn = document.getElementById('ep-tab-btn-' + t);
+      if (panel) panel.classList.toggle('hidden', t !== tab);
+      if (btn) {
+        if (t === tab) {
+          btn.className = 'px-4 py-2 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-blue-600 text-blue-600 bg-white whitespace-nowrap';
+        } else {
+          btn.className = 'px-4 py-2 text-xs sm:text-sm font-medium rounded-t-xl border-b-2 border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap';
+        }
+      }
+    });
+  }
+
+  async function openEmployeeProfile(id) {
+    switchEmpProfileTab('info');
+    document.getElementById('ep-leaves-list').innerHTML = '<p class="text-center text-gray-400 py-6">កំពុងទាញទិន្នន័យ...</p>';
+    document.getElementById('ep-loans-list').innerHTML = '<p class="text-center text-gray-400 py-6">កំពុងទាញទិន្នន័យ...</p>';
+    openModal('emp-profile-modal');
+    try {
+      const r = await fetch(`/api/employee/${id}/history`);
+      if (!r.ok) {
+        showToast('មិនអាចទាញប្រវត្តិបុគ្គលិកបានទេ!', 'error');
+        return;
+      }
+      const data = await r.json();
+      const emp = data.employee || {};
+      const lvSum = data.leave_summary || {};
+      const lnSum = data.loan_summary || {};
+
+      document.getElementById('ep-id').value = emp._id || id;
+      document.getElementById('ep-avatar').textContent = (emp.name || 'U').charAt(0).toUpperCase();
+      document.getElementById('ep-title').textContent = emp.name || 'ប្រវត្តិបុគ្គលិក';
+      document.getElementById('ep-subtitle').textContent = `${emp.position || 'បុគ្គលិក'} • ${emp.branch || ''}`;
+      document.getElementById('ep-name').value = emp.name || '';
+      document.getElementById('ep-gender').value = emp.gender || '';
+      document.getElementById('ep-dob').value = emp.dob || '';
+      document.getElementById('ep-id-number').value = emp.id_number || '';
+      document.getElementById('ep-position').value = emp.position || '';
+      document.getElementById('ep-branch').value = emp.branch || 'ក្រុមហ៊ុនបូមលូ កំពង់ចាម';
+      document.getElementById('ep-phone').value = emp.phone || '';
+      document.getElementById('ep-phone2').value = emp.phone2 || '';
+      document.getElementById('ep-start-date').value = emp.start_date || '';
+      document.getElementById('ep-status').value = emp.status || 'កំពុងធ្វើការ';
+      document.getElementById('ep-salary').value = emp.base_salary || '';
+      document.getElementById('ep-address').value = emp.address || '';
+      document.getElementById('ep-note').value = emp.note || '';
+
+      document.getElementById('ep-leave-count').textContent = lvSum.count || 0;
+      document.getElementById('ep-lv-approved').textContent = `${lvSum.approved_days || 0} ថ្ងៃ`;
+      document.getElementById('ep-lv-comp').textContent = `${lvSum.compensated_days || 0} ថ្ងៃ`;
+      document.getElementById('ep-lv-rem').textContent = `${lvSum.remaining_days || 0} ថ្ងៃ`;
+
+      const leaves = data.leaves || [];
+      document.getElementById('ep-leaves-list').innerHTML = leaves.length ? leaves.map(lv => {
+        const stBadge = lv.status === 'approved'
+          ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-emerald-100 text-emerald-700 font-medium">អនុញ្ញាត</span>'
+          : lv.status === 'rejected'
+          ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-red-100 text-red-700 font-medium">បដិសេធ</span>'
+          : '<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-100 text-amber-700 font-medium">រង់ចាំ</span>';
+        return `<div class="border border-slate-100 rounded-xl p-3 flex items-center justify-between gap-2 bg-slate-50/50">
+          <div class="min-w-0">
+            <p class="font-medium text-gray-800">${lv.days || 1} ថ្ងៃ — ${lv.reason || 'គ្មានមូលហេតុ'}</p>
+            <p class="text-[11px] text-gray-400">${lv.date || ''}</p>
+          </div>
+          ${stBadge}
+        </div>`;
+      }).join('') : '<p class="text-center text-gray-400 py-8">មិនទាន់មានប្រវត្តិសុំច្បាប់នៅឡើយទេ</p>';
+
+      document.getElementById('ep-loan-count').textContent = lnSum.count || 0;
+      document.getElementById('ep-ln-approved').textContent = `${Number(lnSum.approved_amount || 0).toLocaleString()} ៛`;
+      document.getElementById('ep-ln-repaid').textContent = `${Number(lnSum.repaid_amount || 0).toLocaleString()} ៛`;
+      document.getElementById('ep-ln-rem').textContent = `${Number(lnSum.remaining_amount || 0).toLocaleString()} ៛`;
+
+      const loans = data.loans || [];
+      document.getElementById('ep-loans-list').innerHTML = loans.length ? loans.map(ln => {
+        const stBadge = ln.status === 'approved'
+          ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-emerald-100 text-emerald-700 font-medium">អនុញ្ញាត</span>'
+          : ln.status === 'rejected'
+          ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-red-100 text-red-700 font-medium">បដិសេធ</span>'
+          : '<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-100 text-amber-700 font-medium">រង់ចាំ</span>';
+        return `<div class="border border-slate-100 rounded-xl p-3 flex items-center justify-between gap-2 bg-slate-50/50">
+          <div class="min-w-0">
+            <p class="font-medium text-gray-800">${Number(ln.amount || 0).toLocaleString()} ៛ — ${ln.purpose || 'គ្មានបញ្ជាក់'}</p>
+            <p class="text-[11px] text-gray-400">${ln.date || ''}</p>
+          </div>
+          ${stBadge}
+        </div>`;
+      }).join('') : '<p class="text-center text-gray-400 py-8">មិនទាន់មានប្រវត្តិខ្ចីប្រាក់នៅឡើយទេ</p>';
+    } catch (e) {
+      showToast('កំហុសក្នុងការទាញប្រវត្តិ: ' + e, 'error');
+    }
+  }
+
+  async function saveEmployeeProfile(e) {
+    e.preventDefault();
+    const id = document.getElementById('ep-id').value;
+    const payload = {
+      name: document.getElementById('ep-name').value.trim(),
+      gender: document.getElementById('ep-gender').value,
+      dob: document.getElementById('ep-dob').value,
+      id_number: document.getElementById('ep-id-number').value.trim(),
+      position: document.getElementById('ep-position').value.trim() || 'បុគ្គលិក',
+      branch: document.getElementById('ep-branch').value,
+      phone: document.getElementById('ep-phone').value.trim(),
+      phone2: document.getElementById('ep-phone2').value.trim(),
+      start_date: document.getElementById('ep-start-date').value,
+      status: document.getElementById('ep-status').value,
+      base_salary: document.getElementById('ep-salary').value.trim(),
+      address: document.getElementById('ep-address').value.trim(),
+      note: document.getElementById('ep-note').value.trim()
+    };
+    try {
+      const r = await fetch(`/api/employee/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (r.ok) {
+        showToast('បានរក្សាទុកប្រវត្តិបុគ្គលិកជោគជ័យ!');
+        document.getElementById('ep-title').textContent = payload.name;
+        document.getElementById('ep-subtitle').textContent = `${payload.position} • ${payload.branch}`;
+        await loadEmployees();
+      } else {
+        showToast('មិនអាចរក្សាទុកបានទេ!', 'error');
+      }
+    } catch (err) {
+      showToast('Error: ' + err, 'error');
     }
   }
 
