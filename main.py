@@ -1790,6 +1790,24 @@ def check_and_send_scheduled_morning_briefing(force: bool = False) -> bool:
         print(f"check_and_send_scheduled_morning_briefing error: {e}")
     return False
 
+def build_weekend_report_inline_keyboard(data: dict) -> Optional[dict]:
+    """Builds inline '✅ សងរួច: <name>' buttons for each employee with remaining compensation days."""
+    items = data.get("per_employee", data.get("items", []))
+    active_items = [it for it in items if it.get("raw_remaining_days", 0) > 0]
+    rows = []
+    for item in active_items:
+        ename = (item.get("employee_name") or "").strip()
+        rem_days = item.get("raw_remaining_days", 0)
+        if not ename or rem_days <= 0:
+            continue
+        emp = employees_collection.find_one({"name": ename}, {"_id": 1})
+        if not emp:
+            continue
+        rem_disp = item.get("remaining_days") or f"{rem_days} ថ្ងៃ"
+        cb_data = f"comp_emp:{emp['_id']}:{rem_days}"
+        rows.append([{"text": f"✅ សងរួច: {ename} ({rem_disp})", "callback_data": cb_data}])
+    return {"inline_keyboard": rows} if rows else None
+
 def check_and_send_scheduled_weekend_report() -> bool:
     """Friday 19:00 (7:00 PM) to 23:59: notifies staff who must compensate work on Saturday & Sunday."""
     try:
@@ -1804,7 +1822,8 @@ def check_and_send_scheduled_weekend_report() -> bool:
                 rep_data = generate_weekend_leave_report()
                 if rep_data.get("items"):
                     tg_msg = format_telegram_weekend_leave_report(rep_data)
-                    send_telegram_notify(tg_msg)
+                    kb = build_weekend_report_inline_keyboard(rep_data)
+                    send_telegram_notify(tg_msg, reply_markup=kb)
                 settings_collection.update_one(
                     {"_id": "scheduled_reports_state"},
                     {"$set": {
@@ -4914,6 +4933,62 @@ async def telegram_webhook(req: Request):
                     send_telegram_notify(admin_card, reply_markup=adm_btn, target_chat_id=cq_chat_id)
                 return {"ok": True}
 
+            # 2b. Handle 1-Click Leave Compensation button on Weekend Report (Admin only)
+            if cq_data.startswith("comp_emp:"):
+                cq_msg = callback_query.get("message", {})
+                chat_id_str = str(cq_msg.get("chat", {}).get("id") or "")
+                if not chat_id_str or chat_id_str == "None":
+                    chat_id_str = (s.get("telegram_chat_id", "").strip() if s else "") or os.getenv("TELEGRAM_CHAT_ID", "")
+                cq_user_id = cq_user.get("id")
+                ans_url = f"https://api.telegram.org/bot{token}/answerCallbackQuery"
+                if not is_telegram_admin(token, chat_id_str, cq_user_id):
+                    ans_data = json.dumps({
+                        "callback_query_id": cq_id,
+                        "text": "⚠️ សុំទោស! មានតែរដ្ឋបាលក្នុងគ្រុបប៉ុណ្ណោះដែលអាចចុចបញ្ជាក់ការសងច្បាប់បាន!",
+                        "show_alert": True
+                    }).encode('utf-8')
+                    try:
+                        urllib.request.urlopen(urllib.request.Request(ans_url, data=ans_data, headers={"Content-Type": "application/json"}), timeout=5)
+                    except Exception:
+                        pass
+                    return {"ok": True}
+
+                parts = cq_data.split(":")
+                emp_id_str = parts[1] if len(parts) > 1 else ""
+                try:
+                    rem_days_val = float(parts[2]) if len(parts) > 2 else 1.0
+                except (ValueError, TypeError):
+                    rem_days_val = 1.0
+
+                emp_doc = employees_collection.find_one({"_id": ObjectId(emp_id_str)}) if emp_id_str else None
+                emp_name_val = (emp_doc.get("name") if emp_doc else "").strip()
+                if not emp_name_val:
+                    ans_data = json.dumps({"callback_query_id": cq_id, "text": "⚠️ រកមិនឃើញបុគ្គលិកនេះទេ!", "show_alert": True}).encode('utf-8')
+                    try:
+                        urllib.request.urlopen(urllib.request.Request(ans_url, data=ans_data, headers={"Content-Type": "application/json"}), timeout=5)
+                    except Exception:
+                        pass
+                    return {"ok": True}
+
+                res_comp = record_leave_compensation(employee_name=emp_name_val, days_to_compensate=rem_days_val, admin_name=cq_name)
+                alert_txt = f"✅ បានបញ្ជាក់ថា [{emp_name_val}] សងច្បាប់រួចរាល់!" if res_comp.get("success") else f"⚠️ {res_comp.get('message', 'មិនអាចកត់ត្រាបានទេ')}"
+                ans_data = json.dumps({"callback_query_id": cq_id, "text": alert_txt, "show_alert": True}).encode('utf-8')
+                try:
+                    urllib.request.urlopen(urllib.request.Request(ans_url, data=ans_data, headers={"Content-Type": "application/json"}), timeout=5)
+                except Exception:
+                    pass
+
+                # Refresh the weekend report message buttons so compensated employee disappears
+                if res_comp.get("success") and cq_msg.get("message_id"):
+                    try:
+                        new_rep = generate_weekend_leave_report()
+                        new_text = format_telegram_weekend_leave_report(new_rep)
+                        new_kb = build_weekend_report_inline_keyboard(new_rep)
+                        edit_telegram_message(chat_id=chat_id_str, message_id=cq_msg.get("message_id"), new_text=new_text, reply_markup=new_kb)
+                    except Exception:
+                        pass
+                return {"ok": True}
+
             # 3. Handle Admin Approval / Rejection directly inside Telegram (Option B)
             if cq_data.startswith("app_leave:") or cq_data.startswith("rej_leave:") or cq_data.startswith("app_loan:") or cq_data.startswith("rej_loan:"):
                 cq_msg = callback_query.get("message", {})
@@ -5279,7 +5354,8 @@ async def telegram_webhook(req: Request):
                 tg_msg = format_telegram_weekend_leave_report_detailed(rep_data)
             else:
                 tg_msg = format_telegram_weekend_leave_report(rep_data)
-            send_telegram_notify(tg_msg, target_chat_id=chat_id_str)
+            kb = build_weekend_report_inline_keyboard(rep_data)
+            send_telegram_notify(tg_msg, reply_markup=kb, target_chat_id=chat_id_str)
             return {"ok": True}
 
         # Monthly Loan Deduction Report Command: Strictly Protected by Financial Privacy Policy
@@ -8493,7 +8569,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       <!-- STEP 1: ផ្នែកទី ១ (កាលបរិច្ឆេទ & ចំនួនទឹកប្រាក់) -->
       <div id="exp-step-1" class="space-y-4">
         <div>
-          <label class="block text-xs font-semibold text-gray-700 mb-1">កាលបរិច្ឆេទ *</label>
             <span class="material-symbols-outlined text-blue-600 text-base">near_me</span>
             <span>ជ្រើសរើសទីតាំង, ចំនួនជើង & តម្លៃជាក់ស្ដែង</span>
           </label>
@@ -9938,12 +10013,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           : lv.status === 'rejected'
           ? '<span class="px-2 py-0.5 rounded-full text-[11px] bg-red-100 text-red-700 font-medium">បដិសេធ</span>'
           : '<span class="px-2 py-0.5 rounded-full text-[11px] bg-amber-100 text-amber-700 font-medium">រង់ចាំ</span>';
+        const lvDays = Number(lv.days || 0);
+        const compDays = Number(lv.compensated_days || 0);
+        const remDays = Math.max(0, Math.round((lvDays - compDays) * 100) / 100);
+        const actionHtml = lv.status === 'approved'
+          ? (remDays > 0
+              ? `<button type="button" onclick="markLeaveCompensated('${lv._id}', ${remDays}, '${emp._id || id}')"
+                   class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition whitespace-nowrap">
+                   ✅ សងរួច
+                 </button>`
+              : '<span class="px-2 py-0.5 rounded-full text-[11px] bg-blue-50 text-blue-600 font-medium whitespace-nowrap">បានសងរួច ✓</span>')
+          : '';
         return `<div class="border border-slate-100 rounded-xl p-3 flex items-center justify-between gap-2 bg-slate-50/50">
           <div class="min-w-0">
             <p class="font-medium text-gray-800">${lv.days || 1} ថ្ងៃ — ${lv.reason || 'គ្មានមូលហេតុ'}</p>
-            <p class="text-[11px] text-gray-400">${lv.date || ''}</p>
+            <p class="text-[11px] text-gray-400">${lv.date || ''}${compDays > 0 ? ` • បានសង ${compDays} ថ្ងៃ` : ''}</p>
           </div>
-          ${stBadge}
+          <div class="flex items-center gap-2 shrink-0">
+            ${actionHtml}
+            ${stBadge}
+          </div>
         </div>`;
       }).join('') : '<p class="text-center text-gray-400 py-8">មិនទាន់មានប្រវត្តិសុំច្បាប់នៅឡើយទេ</p>';
 
@@ -9969,6 +10058,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       }).join('') : '<p class="text-center text-gray-400 py-8">មិនទាន់មានប្រវត្តិខ្ចីប្រាក់នៅឡើយទេ</p>';
     } catch (e) {
       showToast('កំហុសក្នុងការទាញប្រវត្តិ: ' + e, 'error');
+    }
+  }
+
+  async function markLeaveCompensated(leaveId, remDays, empId) {
+    if (!confirm(`បញ្ជាក់ថាបុគ្គលិកបានសងច្បាប់ ${remDays} ថ្ងៃនេះរួចរាល់ហើយមែនទេ?`)) return;
+    try {
+      const r = await fetch('/api/reports/compensate-leave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leave_id: leaveId, days_to_compensate: remDays, admin_name: 'Admin' })
+      });
+      const data = await r.json();
+      if (r.ok && data.success) {
+        showToast(data.message || 'បានបញ្ជាក់ការសងច្បាប់រួចរាល់!');
+        await openEmployeeProfile(empId);
+      } else {
+        showToast(data.detail || data.message || 'មិនអាចកត់ត្រាបានទេ!', 'error');
+      }
+    } catch (e) {
+      showToast('Error: ' + e, 'error');
     }
   }
 
